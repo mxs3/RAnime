@@ -1,17 +1,17 @@
 {
     "sourceName": "RAnime",
-    "iconUrl": "https://raw.githubusercontent.com/mxs3/RAnime/refs/heads/main/WitAnime.jpeg",
+    "iconUrl": "https://raw.githubusercontent.com/mxs3/RAnime/refs/heads/main/RAnime.jpeg",
     "author": {
         "name": "MXS3",
         "icon": "",
         "url": "https://github.com/mxs3"
     },
-    "version": "1.0.3",
+    "version": "1.0.0",
     "language": "Arabic (SUB)",
     "streamType": "HLS",
     "quality": "1080p",
-    "baseUrl": "https://witanime.site",
-    "searchBaseUrl": "https://witanime.site?s=%s",
+    "baseUrl": "https://ristoanime.cc",
+    "searchBaseUrl": "https://ristoanime.cc?s=%s",
     "scriptUrl": "https://raw.githubusercontent.com/mxs3/RAnime/refs/heads/main/RAnime.js",
     "type": "anime",
     "asyncJS": true
