@@ -1,7 +1,7 @@
 async function searchResults(keyword) {
     try {
         const encodedKeyword = encodeURIComponent(keyword);
-        const response = await soraFetch(`https://ristoanime.co/?s=${encodedKeyword}`);
+        const response = await soraFetch(`https://ristoanime.cc/?s=${encodedKeyword}`);
         const html = await response.text();
 
         const regex = /<div class="MovieItem">[\s\S]*?<a href="([^"]+)"[\s\S]*?background-image:\s*url\(([^)]+)\)[\s\S]*?<h4>(.*?)<\/h4>/g;
@@ -10,8 +10,14 @@ async function searchResults(keyword) {
         let match;
 
         while ((match = regex.exec(html)) !== null) {
+            const title = match[3]
+                .replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, "")
+                .replace(/\(\s*\)|\[\s*\]/g, "")
+                .replace(/\s+/g, " ")
+                .replace(/^[\s\-–|:]+|[\s\-–|:]+$/g, "");
+
             results.push({
-                title: match[3].trim(),
+                title: title || match[3].trim(), // لو العنوان كله عربي سيبه زي ما هو
                 image: match[2].trim(),
                 href: match[1].trim()
             });
@@ -61,22 +67,45 @@ async function extractEpisodes(url) {
         const response = await soraFetch(url);
         const html = await response.text();
 
-        const episodeRegex = /<a href="([^"]+)">\s*الحلقة\s*<em>(\d+)<\/em>\s*<\/a>/g;
-        const episodes = [];
-        let match;
+        const parseEpisodes = (content) => {
+            const episodeRegex = /<a href="([^"]+)">\s*الحلقة\s*<em>(\d+)<\/em>\s*<\/a>/g;
+            const list = [];
+            let match;
+            while ((match = episodeRegex.exec(content)) !== null) {
+                list.push({
+                    href: `${match[1].trim()}watch/`,
+                    number: Number(match[2])
+                });
+            }
+            return list.sort((a, b) => a.number - b.number);
+        };
 
-        while ((match = episodeRegex.exec(html)) !== null) {
-            const href = match[1].trim();
-            const number = match[2].trim();
+        const seasons = [...html.matchAll(/data-season="(\d+)"/g)].map(m => m[1]);
+        const postId = html.match(/post_id\s*:\s*['"](\d+)['"]/)?.[1];
+        const ajaxUrl = html.match(/AjaxtURL\s*=\s*['"]([^'"]+)['"]/)?.[1]?.replace(/\\\//g, "/");
 
-            episodes.push({
-                href: `${href}watch/`,
-                number: Number(number)
-            });
+        console.log("seasons:", seasons, "postId:", postId, "ajaxUrl:", ajaxUrl);
+
+        let episodes = [];
+
+        if (seasons.length && postId && ajaxUrl) {
+            for (const season of seasons) {
+                const res = await soraFetch(`${ajaxUrl}Single/Episodes.php`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                        "X-Requested-With": "XMLHttpRequest",
+                        "Referer": url
+                    },
+                    body: `season=${season}&post_id=${postId}`
+                });
+                episodes.push(...parseEpisodes(await res.text()));
+            }
         }
 
-        if (episodes.length > 0 && episodes[0].number !== "1") {
-            episodes.reverse();
+        // لو مفيش مواسم أو الطلب فشل، هات اللي في الصفحة
+        if (episodes.length === 0) {
+            episodes = parseEpisodes(html);
         }
 
         return JSON.stringify(episodes);
@@ -93,36 +122,63 @@ async function extractStreamUrl(url) {
         const response = await soraFetch(url);
         const html = await response.text();
 
-        // Grab the active hoster embed (first data-watch entry)
-        const watchMatch = html.match(/data-watch="([^"]+)"/);
-        if (!watchMatch) {
+        // نجيب كل المشغلات (مش أول واحد بس)
+        const watchRegex = /data-watch="([^"]+)"/g;
+        const embeds = [];
+        let wm;
+        while ((wm = watchRegex.exec(html)) !== null) {
+            let embedUrl = wm[1];
+            if (embedUrl.startsWith('//')) embedUrl = 'https:' + embedUrl;
+            if (!embeds.includes(embedUrl)) embeds.push(embedUrl);
+        }
+
+        if (embeds.length === 0) {
             console.log("No hoster embed found on watch page");
             return JSON.stringify({ streams: [], subtitles: "" });
         }
-        let embedUrl = watchMatch[1];
-        if (embedUrl.startsWith('//')) embedUrl = 'https:' + embedUrl;
 
-        const hostMatch = embedUrl.match(/https?:\/\/([^\/]+)/);
-        const embedHost = hostMatch ? hostMatch[1] : 'vidmoly.net';
-
-        const embedRes = await soraFetch(embedUrl, {
-            headers: { 'Referer': url, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' }
-        });
-        const embedHtml = embedRes ? await embedRes.text() : "";
-
-        // vidmoly-style player: sources: [{ file: 'https://...master.m3u8?...' }]
         const streams = [];
-        const fileRegex = /file\s*:\s*['"]([^'"]+\.m3u8[^'"]*)['"]/g;
-        let fm;
-        while ((fm = fileRegex.exec(embedHtml)) !== null) {
-            streams.push({
-                title: "Stream",
-                streamUrl: fm[1],
-                headers: {
-                    "Referer": "https://" + embedHost + "/",
-                    "Origin": "https://" + embedHost
+
+        for (const embedUrl of embeds) {
+            const hostMatch = embedUrl.match(/https?:\/\/([^\/]+)/);
+            const embedHost = hostMatch ? hostMatch[1] : 'vidmoly.net';
+            const serverName = embedHost.replace(/^www\./, '').split('.')[0];
+
+            try {
+                const embedRes = await soraFetch(embedUrl, {
+                    headers: {
+                        'Referer': url,
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+                    }
+                });
+                const embedHtml = embedRes ? await embedRes.text() : "";
+
+                const fileRegex = /file\s*:\s*['"]([^'"]+\.m3u8[^'"]*)['"]/g;
+                let fm;
+                let added = false;
+
+                while ((fm = fileRegex.exec(embedHtml)) !== null) {
+                    const streamUrl = fm[1];
+                    if (!/^https?:\/\//i.test(streamUrl)) continue;
+
+                    // نفلتر التكرار
+                    if (streams.some(s => s.streamUrl === streamUrl)) continue;
+
+                    streams.push({
+                        title: serverName,          // ← اسم السيرفر (vidmoly, mp4upload...)
+                        streamUrl: streamUrl,
+                        headers: {
+                            "Referer": "https://" + embedHost + "/",
+                            "Origin": "https://" + embedHost
+                        }
+                    });
+                    added = true;
                 }
-            });
+
+                if (!added) console.log("No m3u8 in: " + embedHost);
+            } catch (e) {
+                console.log("Embed error (" + embedHost + "): " + e);
+            }
         }
 
         if (streams.length === 0) {
