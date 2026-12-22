@@ -1,286 +1,168 @@
-
 async function searchResults(keyword) {
-    const results = [];
-
     try {
-        const url = `https://witanime.site/search?q=${encodeURIComponent(keyword)}`;
-
-        console.log("[WitAnime] Search URL:", url);
-
-        const response = await soraFetch(url);
+        const encodedKeyword = encodeURIComponent(keyword);
+        const response = await soraFetch(`https://ristoanime.co/?s=${encodedKeyword}`);
         const html = await response.text();
 
-        const cardRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+        const regex = /<div class="MovieItem">[\s\S]*?<a href="([^"]+)"[\s\S]*?background-image:\s*url\(([^)]+)\)[\s\S]*?<h4>(.*?)<\/h4>/g;
 
+        const results = [];
         let match;
 
-        while ((match = cardRegex.exec(html)) !== null) {
-            const href = match[1];
-            const content = match[2];
-
-            // استخراج عنوان الأنمي
-            const titleMatch = content.match(
-                /<h3\b[^>]*>([\s\S]*?)<\/h3>/i
-            );
-
-            if (!titleMatch) continue;
-
-            const title = titleMatch[1]
-                .replace(/<[^>]*>/g, "")
-                .replace(/&amp;/g, "&")
-                .replace(/&quot;/g, '"')
-                .replace(/&#039;/g, "'")
-                .replace(/&lt;/g, "<")
-                .replace(/&gt;/g, ">")
-                .replace(/\s+/g, " ")
-                .trim();
-
-            if (!title) continue;
-
-            // استخراج صورة البوستر
-            const imageMatch = content.match(
-                /<img\b[^>]*\bsrc=["']([^"']+)["']/i
-            ) || content.match(
-                /<img\b[^>]*\bdata-src=["']([^"']+)["']/i
-            );
-
-            if (!imageMatch) continue;
-
-            let image = imageMatch[1];
-
-            if (image.startsWith("//")) {
-                image = "https:" + image;
-            } else if (image.startsWith("/")) {
-                image = "https://witanime.site" + image;
-            }
-
-            let animeUrl = href;
-
-            if (animeUrl.startsWith("/")) {
-                animeUrl = "https://witanime.site" + animeUrl;
-            }
-
-            if (!animeUrl.startsWith("http")) continue;
-
-            // منع تكرار النتائج
-            if (results.some(item => item.href === animeUrl)) {
-                continue;
-            }
-
+        while ((match = regex.exec(html)) !== null) {
             results.push({
-                title: title,
-                image: image,
-                href: animeUrl
+                title: match[3].trim(),
+                image: match[2].trim(),
+                href: match[1].trim()
             });
         }
 
-        console.log(
-            `[WitAnime] Search completed: ${results.length} results`
-        );
-
+        console.log(results);
         return JSON.stringify(results);
-
     } catch (error) {
-        console.error("[WitAnime] Search error:", error);
-        return JSON.stringify([]);
+        console.log("Fetch error in searchResults: " + error);
+        return JSON.stringify([{ title: "Error", image: "", href: "" }]);
     }
 }
 
-
 async function extractDetails(url) {
     try {
-        console.log("[WitAnime] Details URL:", url);
-
-        const response = await fetchv2(url);
+        const response = await soraFetch(url);
         const html = await response.text();
 
-        function cleanText(text) {
-            return (text || "")
-                .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-                .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
-                .replace(/<[^>]*>/g, "")
-                .replace(/&amp;/g, "&")
-                .replace(/&quot;/g, '"')
-                .replace(/&#039;|&#39;/g, "'")
-                .replace(/&lt;/g, "<")
-                .replace(/&gt;/g, ">")
-                .replace(/&nbsp;/g, " ")
-                .replace(/&#8217;/g, "'")
-                .replace(/\s+/g, " ")
-                .trim();
-        }
+        const descriptionMatch = html.match(/<div class="StoryArea">[\s\S]*?<p>(.*?)<\/p>/);
+        const description = descriptionMatch ? descriptionMatch[1].trim() : 'No description available';
 
-        function getValue(label) {
-            const regex = new RegExp(
-                '<span[^>]*>\\s*' + label +
-                '\\s*<\\/span>\\s*<p[^>]*>([\\s\\S]*?)<\\/p>',
-                "i"
-            );
+        const aliasesMatch = html.match(/<h1 class="PostTitle">[\s\S]*?<a[^>]*>(.*?)<\/a>/);
+        const aliases = aliasesMatch ? aliasesMatch[1].trim() : 'No aliases available';
 
-            const match = html.match(regex);
-            return match ? cleanText(match[1]) : "";
-        }
+        const airdateMatch = html.match(/<li>\s*<div class="icon">\s*<i class="far fa-calendar"><\/i>\s*<\/div>\s*<span>\s*تاريخ الاصدار\s*:\s*<\/span>\s*<a[^>]*>\s*(\d{4})\s*<\/a>/);
+        const airdate = airdateMatch ? `Aired: ${airdateMatch[1].trim()}` : 'Aired: Unknown';
 
-        // Title
-        const titleMatch = html.match(
-            /<h1\b[^>]*>([\s\S]*?)<\/h1>/i
-        );
-
-        const title = titleMatch
-            ? cleanText(titleMatch[1])
-            : "";
-
-        // Poster image
-        const posterMatch = html.match(
-            /<img\b[^>]*src=["']([^"']+)["'][^>]*alt=["']One Piece["']/i
-        ) || html.match(
-            /<img\b[^>]*src=["']([^"']*\/posters\/[^"']+)["']/i
-        );
-
-        let image = posterMatch ? posterMatch[1] : "";
-
-        if (image.startsWith("//")) {
-            image = "https:" + image;
-        } else if (image.startsWith("/")) {
-            image = "https://witanime.site" + image;
-        }
-
-        // Description
-        const descriptionMatch = html.match(
-            /<p\b[^>]*class=["'][^"']*leading-relaxed[^"']*["'][^>]*>([\s\S]*?)<\/p>/i
-        );
-
-        const description = descriptionMatch
-            ? cleanText(descriptionMatch[1])
-            : "";
-
-        // Type
-        const typeMatch = html.match(
-            /<span\b[^>]*class=["'][^"']*bg-white[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
-        );
-
-        const type = typeMatch
-            ? cleanText(typeMatch[1])
-            : "";
-
-        // Status
-        const statusMatch = html.match(
-            /<span\b[^>]*class=["'][^"']*bg-neutral-800[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
-        );
-
-        const status = statusMatch
-            ? cleanText(statusMatch[1])
-            : "";
-
-        // Rating
-        const ratingMatch = html.match(
-            /<span\b[^>]*class=["'][^"']*bg-black\/60[^"']*["'][^>]*>[\s\S]*?([\d.]+)\s*<\/span>/i
-        );
-
-        const rating = ratingMatch
-            ? ratingMatch[1]
-            : "";
-
-        // Genres
-        const genres = [];
-
-        const genreSection = html.match(
-            /<div\b[^>]*class=["'][^"']*mb-6[^"']*flex[^"']*flex-wrap[^"']*gap-2[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
-        );
-
-        if (genreSection) {
-            const genreRegex = /<span\b[^>]*>([\s\S]*?)<\/span>/gi;
-            let match;
-
-            while ((match = genreRegex.exec(genreSection[1])) !== null) {
-                const genre = cleanText(match[1]);
-                if (genre && !genres.includes(genre)) {
-                    genres.push(genre);
-                }
-            }
-        }
-
-        // Additional information
-        const studio = getValue("الاستوديو");
-        const country = getValue("البلد");
-        const source = getValue("المصدر");
-        const episodes = getValue("الحلقات");
-        const year = getValue("السنة");
-        const season = getValue("الموسم");
-        const duration = getValue("المدة");
-        const ageRating = getValue("التصنيف العمري");
-
-        const details = [{
-            title: title,
-            image: image,
-            description: description,
-            genres: genres,
-            type: type,
-            airdate: year,
-            episodes: episodes,
-            duration: duration,
-            season: season,
-            source: source,
-            status: status,
-            rating: rating,
-            studio: studio,
-            country: country,
-            ageRating: ageRating
+        const transformedResults = [{
+            description,
+            aliases,
+            airdate
         }];
 
-        console.log("[WitAnime] Details extracted:", title);
-
-        return JSON.stringify(details);
-
+        return JSON.stringify(transformedResults);
     } catch (error) {
-        console.error("[WitAnime] Details error:", error);
-        return JSON.stringify([]);
+        console.log('Details error:', error);
+        return JSON.stringify([{
+            description: 'Error loading description',
+            aliases: 'No aliases available',
+            airdate: 'Aired: Unknown'
+        }]);
     }
 }
 
 async function extractEpisodes(url) {
-    const episodes = [];
-
     try {
-        const res = await fetchv2(url);
-        const html = await res.text();
+        const response = await soraFetch(url);
+        const html = await response.text();
 
-        const doc = new DOMParser().parseFromString(html, "text/html");
+        const episodeRegex = /<a href="([^"]+)">\s*الحلقة\s*<em>(\d+)<\/em>\s*<\/a>/g;
+        const episodes = [];
+        let match;
 
-        const links = doc.querySelectorAll('a[href*="/watch/"]');
-
-        const seen = new Set();
-
-        links.forEach(link => {
-            const href = link.getAttribute("href");
-
-            if (!href) return;
-
-            const match = href.match(/\/watch\/([^/]+)\/(\d+(?:\.\d+)?)/);
-
-            if (!match) return;
-
-            const episodeNumber = match[2];
-            const episodeUrl = new URL(href, url).href;
-
-            if (seen.has(episodeUrl)) return;
-            seen.add(episodeUrl);
+        while ((match = episodeRegex.exec(html)) !== null) {
+            const href = match[1].trim();
+            const number = match[2].trim();
 
             episodes.push({
-                title: `الحلقة ${episodeNumber}`,
-                episode: episodeNumber,
-                url: episodeUrl
+                href: `${href}watch/`,
+                number: Number(number)
             });
-        });
+        }
 
-        episodes.sort((a, b) => {
-            return parseFloat(a.episode) - parseFloat(b.episode);
-        });
+        if (episodes.length > 0 && episodes[0].number !== "1") {
+            episodes.reverse();
+        }
 
-        return episodes;
-
+        return JSON.stringify(episodes);
     } catch (error) {
-        console.log("extractEpisodes error:", error);
-        return [];
+        console.log("Fetch error in extractEpisodes:", error);
+        return JSON.stringify([]);
+    }
+}
+
+async function extractStreamUrl(url) {
+    console.log("Ristoanime URL: " + url);
+
+    try {
+        const response = await soraFetch(url);
+        const html = await response.text();
+
+        // Grab the active hoster embed (first data-watch entry)
+        const watchMatch = html.match(/data-watch="([^"]+)"/);
+        if (!watchMatch) {
+            console.log("No hoster embed found on watch page");
+            return JSON.stringify({ streams: [], subtitles: "" });
+        }
+        let embedUrl = watchMatch[1];
+        if (embedUrl.startsWith('//')) embedUrl = 'https:' + embedUrl;
+
+        const hostMatch = embedUrl.match(/https?:\/\/([^\/]+)/);
+        const embedHost = hostMatch ? hostMatch[1] : 'vidmoly.net';
+
+        const embedRes = await soraFetch(embedUrl, {
+            headers: { 'Referer': url, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' }
+        });
+        const embedHtml = embedRes ? await embedRes.text() : "";
+
+        // vidmoly-style player: sources: [{ file: 'https://...master.m3u8?...' }]
+        const streams = [];
+        const fileRegex = /file\s*:\s*['"]([^'"]+\.m3u8[^'"]*)['"]/g;
+        let fm;
+        while ((fm = fileRegex.exec(embedHtml)) !== null) {
+            streams.push({
+                title: "Stream",
+                streamUrl: fm[1],
+                headers: {
+                    "Referer": "https://" + embedHost + "/",
+                    "Origin": "https://" + embedHost
+                }
+            });
+        }
+
+        if (streams.length === 0) {
+            console.log("No m3u8 found in embed page");
+            return JSON.stringify({ streams: [], subtitles: "" });
+        }
+
+        return JSON.stringify({ streams, subtitles: "" });
+    } catch (error) {
+        console.log('Fetch error in extractStreamUrl: ' + error);
+        return JSON.stringify({ streams: [], subtitles: "" });
+    }
+}
+
+function decodeHTMLEntities(text) {
+    text = text.replace(/&#(\d+);/g, (match, dec) => String.fromCharCode(dec));
+    
+    const entities = {
+        '&quot;': '"',
+        '&amp;': '&',
+        '&apos;': "'",
+        '&lt;': '<',
+        '&gt;': '>'
+    };
+    
+    for (const entity in entities) {
+        text = text.replace(new RegExp(entity, 'g'), entities[entity]);
+    }
+
+    return text;
+}
+
+async function soraFetch(url, options = { headers: {}, method: 'GET', body: null }) {
+    try {
+        return await fetchv2(url, options.headers ?? {}, options.method ?? 'GET', options.body ?? null);
+    } catch(e) {
+        try {
+            return await fetch(url, options);
+        } catch(error) {
+            return null;
+        }
     }
 }
